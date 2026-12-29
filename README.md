@@ -272,6 +272,23 @@ Every session call sends `X-Session-Token`. Errors share one envelope:
 `{"error": {"code", "message", "details", "correlation_id"}}`. Full reference
 and breaking changes from 0.2: [docs/API.md](docs/API.md).
 
+## Production readiness
+
+| Area | What's in place |
+|---|---|
+| **Configuration** | Every setting is an environment variable validated at startup; an invalid value stops the server and names the variable |
+| **Deployment modes** | `local` by default; `shared` requires an API auth token and a signing secret, and hides `/docs` |
+| **Container** | Ubuntu 24.04 image with a pinned LibreOffice, non-root user, `/health` health check, 2 uvicorn workers |
+| **Data lifecycle** | Uploads, outputs and renders are deleted after `RESUME_SESSION_TTL_HOURS` (24 by default) or on request; signed downloads expire in 5 minutes |
+| **Correctness under concurrency** | Each review change requires the current `review_revision`, so two tabs can't overwrite each other; finalization is idempotent for the same accepted edits |
+| **Storage integrity** | SQLite repository plus an artifact store that checks integrity on read; the original upload is never modified |
+| **Observability** | JSON logs with a correlation ID per request, with resume content redacted |
+| **Errors** | One error envelope with stable codes (for example `rate_limited`, `payload_too_large`) |
+| **CI** | Ruff, format check, mypy and the test suites on Python 3.11–3.13; renderer tests with LibreOffice; frontend build; Docker build with a `/health` smoke test (`.github/workflows/ci.yml`) |
+| **Dependencies** | Weekly Dependabot updates for uv, npm, GitHub Actions and the base image |
+
+**Notes for operators:** the rate limiter is per process, so with 2 workers the effective limit is about twice `RESUME_ANALYSIS_RATE_LIMIT_PER_HOUR`. SQLite and local artifact storage suit a single host; several hosts would need a shared database and object storage.
+
 ## AI safety, evaluations and guardrails
 
 At a glance; each row links to where the detail lives.
