@@ -68,6 +68,12 @@ class InvalidState(Conflict):
     code = "invalid_state"
 
 
+class RateLimited(AppError):
+    code = "rate_limited"
+    status_code = 429
+    default_message = "Too many analyses from this client. Please wait and try again."
+
+
 class DeliveryBlocked(AppError):
     code = "delivery_blocked"
     status_code = 409

@@ -141,3 +141,21 @@ def test_shared_mode_requires_api_token(tmp_path):
         assert c.get("/api/sessions/" + "a" * 32, headers={"Authorization": "Bearer " + "t" * 32}).status_code == 404
         assert c.get("/health").status_code == 200
         assert c.get("/docs").status_code == 404
+
+
+def test_analysis_endpoints_are_rate_limited(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.api.main import create_app
+
+    data = fixture_bytes("simple_one_page")
+    h = make_service(tmp_path, [standard_batch(data)] * 3, RESUME_ANALYSIS_RATE_LIMIT_PER_HOUR="2")
+    app = create_app(settings=h.service.settings, service=h.service)
+    with TestClient(app) as c:
+        assert _create(c, data).status_code == 202
+        assert _create(c, data).status_code == 202
+        third = _create(c, data)
+        assert third.status_code == 429
+        body = third.json()
+        assert body["error"]["code"] == "rate_limited"
+        assert body["error"]["details"]["retry_after_seconds"] > 0

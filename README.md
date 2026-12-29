@@ -209,7 +209,7 @@ uv run mypy app                                       # type check
 |---|---|
 | `tests/unit` | parser, locations, editor, evidence validator, proposer, fidelity gates, config, logging |
 | `tests/integration` | full workflow through the service (scripted model, real renderer); HTTP contract tests |
-| `tests/security` | spoofed types, zip bombs, XXE, traversal, macros, encryption, external templates, prompt injection |
+| `tests/security` | spoofed types, zip bombs, XXE, traversal, macros, encryption, external templates, prompt injection, hidden-text injection |
 | `tests/evaluation` | corpus determinism, labelled-dataset regression guards, LLM-judge rules and metrics |
 
 Tests use a **scripted model**, so they are deterministic, offline and free.
@@ -271,6 +271,33 @@ labelled dataset case.
 Every session call sends `X-Session-Token`. Errors share one envelope:
 `{"error": {"code", "message", "details", "correlation_id"}}`. Full reference
 and breaking changes from 0.2: [docs/API.md](docs/API.md).
+
+## AI safety, evaluations and guardrails
+
+At a glance; each row links to where the detail lives.
+
+| Practice | What it does | Where |
+|---|---|---|
+| **The model suggests, code decides** | One JSON-only model call with no tools and no XML; every proposal is re-validated deterministically before you see it | [How it works](#how-it-works), `app/resume/edit_proposer.py` |
+| **Anti-fabrication validator** | Rejects edits whose numbers, technologies, certifications or job keywords can't be traced to the resume or your stated facts, plus links, e-mail addresses, oversized rewrites and changed numbers | `app/resume/evidence_validator.py`, `edit_policy.py`, `claims.py` |
+| **Verbatim evidence** | Each edit must quote its supporting evidence exactly from a visible resume paragraph | `EvidenceValidator._validate_one` |
+| **Human in the loop** | Nothing is applied until you accept it; inflated claims ("worked on" → "led") need an explicit *This claim is accurate* tick; decisions are audited and revision-checked | review API, `app/workflow/` |
+| **Prompt-injection defence** | Resume, job description, company details and notes are marked as untrusted data in delimiters they can't close; the system prompt says to ignore instructions inside them | `app/resume/prompts.py` |
+| **Hidden-text defence** | Hidden, white or tiny text in the .docx (`w:vanish`, `webHidden`, white or ≤2pt font) is kept in the file but never shown to the model or accepted as evidence, and the user is told it's there | `run_is_hidden` in `docx_parser.py`, `Block.model_text` |
+| **Structured output** | A JSON schema is sent with the request and every proposal is validated with Pydantic; an invalid proposal is rejected with a reason, and a fully invalid reply gets one re-ask listing the problems | `edit_proposer._parse_batch`, `proposal_models.py` |
+| **Input and upload limits** | Size, zip-ratio, member-count and structure checks; XXE-safe parsing; macros, encryption and external templates rejected; character caps on every text field | `app/document/upload_validator.py`, `app/core/config.py` |
+| **Rate limiting** | 30 new or retried analyses per client per hour by default (`RESUME_ANALYSIS_RATE_LIMIT_PER_HOUR`), because each one is a model call | `app/core/rate_limit.py` |
+| **Privacy** | Resume content is redacted from logs; files are purged after the TTL or on request; a startup warning appears if the model endpoint isn't local | `app/core/logging.py`, [Security & privacy](#security--privacy) |
+| **Versioned prompts** | Any prompt change must bump `PROMPT_VERSION` or `JUDGE_PROMPT_VERSION` | `prompts.py`, `llm_judge.py` |
+
+### Evaluations
+
+| Eval | Measures | Latest result |
+|---|---|---|
+| **Proposal eval** (`app.evaluation.proposal_eval`) | 33 labelled cases: grounded edits, fabricated numbers and money, invented technologies and certifications, leadership and outcome inflation, injected links and e-mails, newline injection | 16/16 unsupported or inflated claims blocked; 0% false rejection of grounded edits; 100% label agreement (offline) |
+| **LLM-as-a-judge** (`app.evaluation.judge_eval`) | Faithfulness, meaning preservation, writing quality and job relevance on a 1–5 rubric; pass/fail computed in code; calibrated against human labels | See [LLM-as-a-judge](#llm-as-a-judge) |
+| **Fidelity eval** (`app.evaluation.fidelity_eval`) | Whether the layout survived: 139 injected regressions and 15 legitimate edits across 10 fixtures | 139/139 blocked, 15/15 correct; see [How we know the layout survived](#how-we-know-the-layout-survived) |
+| **Security tests** (`tests/security`) | Spoofed types, zip bombs, XXE, traversal, macros, encryption, external templates, prompt injection in the resume and job description, hidden-text injection | Run in `uv run pytest` |
 
 ## Security & privacy
 

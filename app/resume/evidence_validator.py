@@ -163,7 +163,7 @@ class EvidenceValidator:
         evidence: list[Evidence] = []
         for ev in raw.supporting_evidence:
             ev_block = self.index.block(ev.location_id)
-            if ev_block is None or _norm_ws(ev.quote) not in _norm_ws(ev_block.text):
+            if ev_block is None or _norm_ws(ev.quote) not in _norm_ws(ev_block.model_text):
                 raise _Reject("evidence_not_found", "Supporting evidence is not quoted verbatim from the resume.")
             evidence.append(Evidence(location_id=ev.location_id, quote=ev.quote, section=ev_block.section))
         evidence_text = " ".join(e.quote for e in evidence)

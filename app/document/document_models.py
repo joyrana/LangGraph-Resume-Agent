@@ -45,6 +45,16 @@ class Block(BaseModel):
     has_hyperlink: bool = False
     has_field: bool = False
     table_cell: TableCellRef | None = None
+    # Text a reader can't see (w:vanish, webHidden, white or tiny font). Kept in
+    # `text` so offsets stay exact, but never shown to the model or accepted as
+    # evidence: hidden text is a classic place to plant prompt injections.
+    hidden_text_chars: int = 0
+    visible_text: str | None = None
+
+    @property
+    def model_text(self) -> str:
+        """The text a reader sees, which is the only text the model or validator may use."""
+        return self.text if self.visible_text is None else self.visible_text
 
 
 class SectionInfo(BaseModel):
@@ -78,6 +88,7 @@ class FeatureInventory(BaseModel):
     smart_art: int = 0
     sections: int = 0
     multi_column_sections: int = 0
+    hidden_text_runs: int = 0
     headers: int = 0
     footers: int = 0
     alternate_content: int = 0
@@ -98,4 +109,4 @@ class DocumentIndex(BaseModel):
         return None
 
     def full_text(self) -> str:
-        return "\n".join(b.text for b in self.blocks if b.text)
+        return "\n".join(b.model_text for b in self.blocks if b.model_text)

@@ -20,14 +20,14 @@ def build_resume_context(index: DocumentIndex, char_budget: int) -> tuple[str, l
     used = 0
     truncated = False
     for blk in index.blocks:
-        if not blk.text.strip():
+        if not blk.model_text.strip():
             continue
         entry = {
             "id": blk.location_id,
             "section": blk.section,
             "where": blk.container.value,
             "editable": blk.editable,
-            "text": blk.text,
+            "text": blk.model_text,
         }
         line = json.dumps(entry, ensure_ascii=False)
         if used + len(line) > char_budget:

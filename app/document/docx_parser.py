@@ -131,6 +131,41 @@ def document_version(data: bytes) -> str:
 # --------------------------------------------------------------------------- segments
 
 
+_FALSE_VALS = {"0", "false", "off"}
+# Font sizes are in half-points; 4 = 2pt, far below anything a reader can see.
+_TINY_HALF_POINTS = 4
+
+
+def run_is_hidden(run: etree._Element) -> bool:
+    """True when a run's own formatting hides it from a reader.
+
+    Covers hidden text (w:vanish, w:specVanish, w:webHidden), white font and
+    tiny font. Formatting inherited from styles is not resolved, so this is a
+    conservative check for directly applied hiding, which is how injected text
+    is usually planted.
+    """
+    rpr = run.find(w("rPr"))
+    if rpr is None:
+        return False
+    for tag in ("vanish", "specVanish", "webHidden"):
+        el = rpr.find(w(tag))
+        if el is not None and (el.get(w("val")) or "true").lower() not in _FALSE_VALS:
+            return True
+    color = rpr.find(w("color"))
+    if (
+        color is not None
+        and (color.get(w("val")) or "").upper() == "FFFFFF"
+        and rpr.find(w("shd")) is None
+        and rpr.find(w("highlight")) is None
+    ):
+        return True
+    for tag in ("sz", "szCs"):
+        el = rpr.find(w(tag))
+        if el is not None and (el.get(w("val")) or "").isdigit() and int(el.get(w("val"))) <= _TINY_HALF_POINTS:
+            return True
+    return False
+
+
 def build_paragraph(p_el: etree._Element, base_reason: str | None = None) -> ParagraphModel:
     segments: list[Segment] = []
     pos = 0
@@ -142,6 +177,7 @@ def build_paragraph(p_el: etree._Element, base_reason: str | None = None) -> Par
         pos += len(text)
 
     def visit_run(run: etree._Element, ctx: _Ctx) -> None:
+        hidden = run_is_hidden(run)
         for child in run:
             name = local_name(child.tag)
             if child.tag is etree.Comment or name in _SKIP:
@@ -159,7 +195,7 @@ def build_paragraph(p_el: etree._Element, base_reason: str | None = None) -> Par
             if fields.in_code:
                 continue  # instrText and anything inside a field code is not visible
             if name == "t":
-                reason = ctx.reason or ("field_result" if fields.in_result else None)
+                reason = "hidden_text" if hidden else ctx.reason or ("field_result" if fields.in_result else None)
                 add(SegmentKind.TEXT, child.text or "", reason is None, reason, child, ctx)
             elif name == "tab" or name == "ptab":
                 add(SegmentKind.TAB, "\t", False, "tab", child, ctx)
@@ -467,6 +503,7 @@ def _features(pkg: DocxPackage, parts: list[tuple[str, Container]]) -> FeatureIn
         inv.content_controls += sum(1 for _ in root.iter(w("sdt")))
         inv.math += sum(1 for _ in root.iter(f"{{{M_NS}}}oMath"))
         inv.alternate_content += sum(1 for _ in root.iter(f"{{{MC_NS}}}AlternateContent"))
+        inv.hidden_text_runs += sum(1 for r in root.iter(w("r")) if run_is_hidden(r) and r.find(w("t")) is not None)
         if container == Container.HEADER:
             inv.headers += 1
         elif container == Container.FOOTER:
@@ -500,6 +537,10 @@ def _limitations(inv: FeatureInventory) -> list[str]:
         notes.append("Embedded objects, charts or SmartArt are preserved but not editable.")
     if inv.comments:
         notes.append("Comments are preserved; edits may not cross comment anchors.")
+    if inv.hidden_text_runs:
+        notes.append(
+            f"{inv.hidden_text_runs} run(s) of hidden, white or tiny text: preserved, but not shown to the model or accepted as evidence."
+        )
     return notes
 
 
@@ -536,6 +577,8 @@ def parse_docx(data: bytes) -> tuple[DocumentIndex, DocxPackage]:
             if reason is None and not editable_text and text.strip():
                 reasons = sorted({s.reason for s in model.segments if s.kind == SegmentKind.TEXT and s.reason})
                 reason = ",".join(reasons) or None
+            hidden_chars = sum(len(s.text) for s in model.segments if s.kind == SegmentKind.TEXT and s.reason == "hidden_text")
+            visible = "".join(s.text for s in model.segments if not (s.kind == SegmentKind.TEXT and s.reason == "hidden_text"))
             run_count, formats = _run_format_count(p)
             th = text_hash(text)
             loc = "loc_" + hashlib.sha256(f"{pkg.version}|{part}|{path}|{th}".encode()).hexdigest()[:16]
@@ -560,6 +603,8 @@ def parse_docx(data: bytes) -> tuple[DocumentIndex, DocxPackage]:
                     has_hyperlink=any(s.hyperlink_key for s in model.segments),
                     has_field=any(s.reason == "field" or s.reason == "field_result" for s in model.segments),
                     table_cell=_table_cell_ref(p),
+                    hidden_text_chars=hidden_chars,
+                    visible_text=visible if hidden_chars else None,
                 )
             )
 
@@ -586,6 +631,7 @@ __all__ = [
     "find_by_path",
     "iter_paragraphs",
     "parse_docx",
+    "run_is_hidden",
     "serialize_xml",
     "text_hash",
     "REL_TYPE_PREFIX",
