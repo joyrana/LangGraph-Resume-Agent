@@ -40,6 +40,7 @@ _ENV_MAP: dict[str, str] = {
     "max_company_details_chars": "RESUME_MAX_COMPANY_DETAILS_CHARS",
     "max_candidate_notes_chars": "RESUME_MAX_CANDIDATE_NOTES_CHARS",
     "max_proposals": "RESUME_MAX_PROPOSALS",
+    "analysis_rate_limit_per_hour": "RESUME_ANALYSIS_RATE_LIMIT_PER_HOUR",
     "session_ttl_hours": "RESUME_SESSION_TTL_HOURS",
     "download_link_ttl_seconds": "RESUME_DOWNLOAD_LINK_TTL_SECONDS",
     "signing_secret": "RESUME_SIGNING_SECRET",
@@ -94,6 +95,8 @@ class Settings(BaseModel):
     max_company_details_chars: int = Field(default=5000, ge=0)
     max_candidate_notes_chars: int = Field(default=5000, ge=0)
     max_proposals: int = Field(default=25, ge=1, le=100)
+    # New or retried analyses per client IP per hour (each one is a model call); 0 disables.
+    analysis_rate_limit_per_hour: int = Field(default=30, ge=0, le=10000)
 
     # Lifecycle and access
     session_ttl_hours: int = Field(default=24, ge=1, le=24 * 90)

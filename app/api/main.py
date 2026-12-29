@@ -29,8 +29,9 @@ from app.api.schemas import (
 )
 from app.core import security
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError, InvalidState, PayloadTooLarge, Unauthorized
+from app.core.errors import AppError, InvalidState, PayloadTooLarge, RateLimited, Unauthorized
 from app.core.logging import configure_logging, correlation_id_var
+from app.core.rate_limit import RateLimiter
 from app.document.visual_renderer import LibreOfficeRenderer
 from app.llm.provider import build_provider
 from app.persistence.artifact_store import ArtifactStore
@@ -165,6 +166,14 @@ def create_app(settings: Settings | None = None, service: ResumeService | None =
         return _envelope("internal_error", "An unexpected error occurred.", 500)
 
     # ------------------------------------------------------------------ dependencies
+    analysis_limiter = RateLimiter(settings.analysis_rate_limit_per_hour, 3600)
+
+    def limit_analysis(request: Request) -> None:
+        client = request.client.host if request.client else "unknown"
+        wait = analysis_limiter.check(client)
+        if wait is not None:
+            raise RateLimited(details={"retry_after_seconds": int(wait) + 1})
+
     def spawn_analysis(request: Request, service_: ResumeService, session_id: str) -> None:
         task = asyncio.create_task(service_.run_analysis(session_id))
         request.app.state.tasks.add(task)
@@ -205,6 +214,7 @@ def create_app(settings: Settings | None = None, service: ResumeService | None =
         company_details: Annotated[str, Form()] = "",
         candidate_notes: Annotated[str, Form(description="Optional facts the candidate confirms (e.g. metrics) that edits may use.")] = "",
     ) -> SessionCreated:
+        limit_analysis(request)
         data = await file.read(settings.max_upload_bytes + 1)
         created = await asyncio.to_thread(
             service_.create_session,
@@ -229,6 +239,7 @@ def create_app(settings: Settings | None = None, service: ResumeService | None =
         session = service_.authorize(session_id, x_session_token)
         if not service_.retry_analysis_allowed(session):
             raise InvalidState("Analysis can only be retried after it failed.")
+        limit_analysis(request)
         spawn_analysis(request, service_, session.id)
         return service_.get_session(session_id, x_session_token)
 
